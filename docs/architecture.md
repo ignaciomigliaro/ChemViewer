@@ -116,6 +116,16 @@ ChemCraftCore owns EnergyUnit/EnergyRecord/XYZCommentEnergy and tested distance/
 
 ChemCraftCore now owns ORCA thermochemistry records, section/frame provenance, complete H−E/G−E sums, symmetric angle rotations, graph fragment membership and rigid axis rotations. Workspace stages drag previews against an immutable base and commits one undo entry on mouse-up. The Metal view converts pointer displacements through the inverse camera transform. ClipboardSupport defaults to the user clipboard for explicit actions and accepts a private pasteboard for tests. Abstract numeric/copy presentation and ManipulationToolbar expose these operations. Details: `thermochemistry-and-manipulation-2026-10-19.md`.
 
+Direct geometry dragging builds a graph from the current frame's explicit or
+inferred bonds. The largest branch from the grabbed atom supplies the fixed
+side. Equal branch sizes use the lowest directly bonded atom index, and
+multiple bonds into the fixed branch prevent a constrained swing. The core
+projects the requested attachment direction onto the original bond sphere and
+applies one rigid rotation about the fixed atom. AppKit converts the pointer
+and held keys from view axes and previews coordinates locally in Metal.
+Releasing the button commits a single workspace edit with optional new-bond
+generation; Escape discards the preview.
+
 ## 0.5.0 local interaction / instanced renderer
 
 Local Metal-view previews now consume pointer events without publishing Workspace geometry changes until mouse-up. Static unit sphere/cylinder buffers are drawn with per-instance transforms/colors; coordinator connectivity is cached until atom data change. Native hit-transparent MeasurementOverlayView draws selected 2/3/4-atom guides/labels, and the same snapshot is composited into exported GPU PNGs. Numeric values reuse GeometryEditor conventions. See `measurements-and-smooth-drag-2026-10-19.md`; earlier per-frame mesh/per-move document descriptions are superseded.

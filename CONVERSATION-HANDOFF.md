@@ -1945,3 +1945,30 @@ The signed SDK 26.5 build, 60 standalone core checks, three building suites,
 and relocated packaging checks passed. XCTest is unavailable under the
 installed Command Line Tools. Both installed app binaries match the release.
 Evidence is under /private/tmp/cv-draw-0155.
+
+## Direct atom, fragment and molecule dragging — 0.15.6
+
+The toolbar groups Drag with Atom, Fragment and Molecule. Left-drag moves a
+single atom, swings the attached fragment at constant bond length, or moves
+the connected component. Fragment adjustments work via held 2/8, 4/6 and
+7/9, with twist and bond-length buttons available after clicking the attachment
+atom. Existing ligand and metal-motif selection, modifier drags, explicit bond
+sides and camera gestures remain available. [Chemcraft's construction manual](https://chemcraftprog.com/help/constrmol.html)
+provided the interaction reference. The open Mac trial showed the corresponding
+toolbar group. Automated pointer input returned `AXError.notImplemented` on
+its custom controls, leaving exact reference sensitivity and edge cases open.
+
+Swift 6.4.2 and the macOS 26.5 SDK built the signed arm64 app on macOS 27.2.1.
+Full XCTest is absent from the selected Command Line Tools. The standalone
+runner passed 62 core cases and the three building suites. Scientific Python
+passed 118 tests with three optional fixture skips. The physical native
+drag regression compared the renderer and committed positions to the
+independent 60-degree Cartesian oracle, then exercised 90-degree twist,
+the 0.25 Å bond-length step, fixed-radius depth, untouched camera and one Undo.
+The relocated package passed SDK provenance, bundled resource lookup and the
+wrong-SDK and missing-helper negative controls. Release binary SHA-256 is
+`9f16d3d4df83132fca2013efd84e009cf95b0573f98165bcbe94fc0f6222cb79`.
+Native test logs are in `/private/tmp/cv-fragment-0156-verified`. The harness
+copies the synthetic fixture to its isolated temporary directory to avoid
+Documents access prompts in freshly signed test copies.
+Both application installations report 0.15.6 and match the release executable.

@@ -42,6 +42,9 @@ struct MoleculeMetalView: NSViewRepresentable {
     var measurementSelections: [[Int]] = []
     var draggingEnabled = false
     var dragAxis: DragAxis = .screen
+    var dragScope: DragScope = .atom
+    var dragTranslationStep: Float = 0.1
+    var dragRotationStep: Float = 10
     var onEmptyBuilderClick: (Vector3) -> Bool = { _ in false }
     var onBondDoubleClick: (Int, Int) -> Void = { _, _ in }
     var onBuilderClick: (Int) -> Bool = { _ in false }
@@ -51,6 +54,8 @@ struct MoleculeMetalView: NSViewRepresentable {
     var onDragAtomIndices: () -> [Int] = { [] }
     var onPreviewAtomDrag: (Vector3) -> Void = { _ in }
     var onFinishAtomDrag: () -> Void = {}
+    var onBeginDirectGeometryDrag: (Int) -> GeometryDrag? = { _ in nil }
+    var onFinishDirectGeometryDrag: (GeometryDrag, MoleculeFrame) -> Void = { _, _ in }
     var onRotationPivot: () -> Vector3 = { .zero }
     var onRotationBondAxis: () -> Vector3? = { nil }
     var onPreviewAtomRotation: (Vector3, Float) -> Void = { _, _ in }
@@ -83,6 +88,8 @@ struct MoleculeMetalView: NSViewRepresentable {
         view.onDragAtomIndices = { context.coordinator.parent.onDragAtomIndices() }
         view.onPreviewAtomDrag = { context.coordinator.parent.onPreviewAtomDrag($0) }
         view.onFinishAtomDrag = { context.coordinator.parent.onFinishAtomDrag() }
+        view.onBeginDirectGeometryDrag = { context.coordinator.parent.onBeginDirectGeometryDrag($0) }
+        view.onFinishDirectGeometryDrag = { context.coordinator.parent.onFinishDirectGeometryDrag($0, $1) }
         view.onRotationPivot = { context.coordinator.parent.onRotationPivot() }
         view.onRotationBondAxis = { context.coordinator.parent.onRotationBondAxis() }
         view.onPreviewAtomRotation = { context.coordinator.parent.onPreviewAtomRotation($0, $1) }
@@ -99,6 +106,9 @@ struct MoleculeMetalView: NSViewRepresentable {
         view.measurementSelections = measurementSelections
         view.draggingEnabled = draggingEnabled
         view.dragAxis = dragAxis
+        view.dragScope = dragScope
+        view.dragTranslationStep = dragTranslationStep
+        view.dragRotationStep = dragRotationStep
         view.scene = RenderScene(
             atoms: frame.atoms,
             bonds: frame.explicitBonds ?? context.coordinator.bonds(for: frame.atoms),
@@ -202,7 +212,10 @@ final class MolecularMTKView: MTKView, MTKViewDelegate {
     ) {
         didSet {
             if scene.atoms.count != oldValue.atoms.count { measurementOffsets.removeAll() }
-            if !atomDragActive { dragPreviewPositions = nil }
+            if directDrag != nil && (!draggingEnabled || scene.geometryID != oldValue.geometryID || scene.atoms != oldValue.atoms) {
+                directDrag = nil
+            }
+            if !atomDragActive && directDrag == nil { dragPreviewPositions = nil }
             if atomDragActive && (scene.selectedAtomIndices.isEmpty || !draggingEnabled || scene.geometryID != oldValue.geometryID) {
                 atomDragActive = false; dragPreviewPositions = nil
             }
@@ -263,6 +276,20 @@ final class MolecularMTKView: MTKView, MTKViewDelegate {
     private var pan = SIMD2<Float>(repeating: 0)
     var draggingEnabled = false
     var dragAxis: DragAxis = .screen
+    var dragScope: DragScope = .atom
+    var dragTranslationStep: Float = 0.1
+    var dragRotationStep: Float = 10
+    var onBeginDirectGeometryDrag: ((Int) -> GeometryDrag?)?
+    var onFinishDirectGeometryDrag: ((GeometryDrag, MoleculeFrame) -> Void)?
+    private struct DirectDragSession {
+        let drag: GeometryDrag
+        var pointerBase: MoleculeFrame
+        var frame: MoleculeFrame
+        var anchor: CGPoint
+    }
+    private var directDrag: DirectDragSession?
+    private var heldLeftAtom: Int?
+    private var attemptedDirectDrag = false
     var onClearSelection: (() -> Void)?
     var onBeginAtomDrag: ((Int) -> Bool)?
     var onDragAtomIndices: (() -> [Int])?
@@ -477,6 +504,7 @@ final class MolecularMTKView: MTKView, MTKViewDelegate {
         setNeedsDisplay(bounds)
     }
     func resetDocumentViewport() {
+        directDrag = nil; heldLeftAtom = nil; dragPreviewPositions = nil
         orbit = simd_quatf(angle: 0, axis: SIMD3<Float>(0, 0, 1))
         yaw = 0.45; pitch = -0.30; roll = 0; zoom = 1; pan = .zero
         measurementOffsets.removeAll(); recalculateBounds(); setNeedsDisplay(bounds)
@@ -899,7 +927,13 @@ final class MolecularMTKView: MTKView, MTKViewDelegate {
 
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
-        previousMouse = convert(event.locationInWindow, from: nil)
+        prepareAtomDrag(at: convert(event.locationInWindow, from: nil))
+        heldLeftAtom = draggingEnabled && event.modifierFlags.intersection([.shift, .command, .control, .option]).isEmpty ? pressedAtom : nil
+        attemptedDirectDrag = false
+    }
+
+    private func prepareAtomDrag(at point: CGPoint) {
+        previousMouse = point
         mouseDownPoint = previousMouse
         didDrag = false; atomDragActive = false; dragAttempted = false
         pressedAtom = atomIndex(at: previousMouse)
@@ -910,8 +944,83 @@ final class MolecularMTKView: MTKView, MTKViewDelegate {
 
     override func mouseDragged(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
-        didDrag = didDrag || hypot(point.x - mouseDownPoint.x, point.y - mouseDownPoint.y) > 3
-        // Selection only: neither geometry nor the camera moves with the left button.
+        let threshold: CGFloat = heldLeftAtom == nil ? 3 : 1
+        didDrag = didDrag || hypot(point.x - mouseDownPoint.x, point.y - mouseDownPoint.y) > threshold
+        if didDrag { moveDirectDrag(to: point) }
+    }
+
+    private func startDirectDragIfNeeded() {
+        guard draggingEnabled, let seed = heldLeftAtom, !attemptedDirectDrag else { return }
+        attemptedDirectDrag = true
+        guard let drag = onBeginDirectGeometryDrag?(seed) else { return }
+        directDrag = DirectDragSession(drag: drag, pointerBase: drag.frame, frame: drag.frame, anchor: mouseDownPoint)
+    }
+
+    private func moveDirectDrag(to point: CGPoint) {
+        startDirectDragIfNeeded()
+        guard var session = directDrag else { return }
+        let x = Float(point.x - session.anchor.x) * dragUnitsPerPoint
+        let y = Float(point.y - session.anchor.y) * dragUnitsPerPoint
+        if let moved = try? session.drag.moving(in: session.pointerBase, by: dragWorldVector(SIMD4(x, y, 0, 0))) {
+            session.frame = moved
+            displayDirectDrag(session)
+        }
+        previousMouse = point
+    }
+
+    private func dragWorldVector(_ screen: SIMD4<Float>) -> Vector3 {
+        let world = dragInverseRotation * screen
+        return Vector3(world.x, world.y, world.z)
+    }
+
+    private func displayDirectDrag(_ session: DirectDragSession) {
+        directDrag = session
+        dragPreviewPositions = session.frame.atoms.map { SIMD3($0.position.x, $0.position.y, $0.position.z) }
+        setNeedsDisplay(bounds)
+    }
+
+    override func keyDown(with event: NSEvent) {
+        guard draggingEnabled, heldLeftAtom != nil,
+              event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty else { super.keyDown(with: event); return }
+        if event.keyCode == 53, directDrag != nil {
+            directDrag = nil; dragPreviewPositions = nil; heldLeftAtom = nil
+            setNeedsDisplay(bounds)
+            return
+        }
+        guard let key = event.charactersIgnoringModifiers,
+              let adjustment = directDragAdjustment(for: key) else { super.keyDown(with: event); return }
+        startDirectDragIfNeeded()
+        didDrag = true
+        guard var session = directDrag else { return }
+        if let moved = try? session.drag.adjusting(in: session.frame, by: adjustment) {
+            session.frame = moved; session.pointerBase = moved; session.anchor = previousMouse
+            displayDirectDrag(session)
+        }
+    }
+
+    private func directDragAdjustment(for key: String) -> GeometryDragAdjustment? {
+        let distance = dragTranslationStep.isFinite && dragTranslationStep > 0 ? dragTranslationStep : 0
+        let angle = dragRotationStep.isFinite && dragRotationStep > 0 ? dragRotationStep : 0
+        if key == "2" || key == "8" || (dragScope == .atom && (key == "1" || key == "3")) {
+            let direction: Float = key == "8" || key == "3" ? 1 : -1
+            return .depth(dragWorldVector(SIMD4(0, 0, direction * distance, 0)))
+        }
+        if dragScope == .fragment {
+            switch key {
+            case "4": return .twist(-angle)
+            case "6": return .twist(angle)
+            case "7": return .bondLength(-distance)
+            case "9": return .bondLength(distance)
+            default: return nil
+            }
+        }
+        guard dragScope == .molecule else { return nil }
+        switch key {
+        case "1", "3": return .rotate(dragWorldVector(SIMD4(1, 0, 0, 0)), key == "1" ? -angle : angle)
+        case "4", "6": return .rotate(dragWorldVector(SIMD4(0, 1, 0, 0)), key == "4" ? -angle : angle)
+        case "7", "9": return .rotate(dragWorldVector(SIMD4(0, 0, 1, 0)), key == "7" ? -angle : angle)
+        default: return nil
+        }
     }
 
     override func otherMouseDown(with event: NSEvent) {
@@ -967,6 +1076,15 @@ final class MolecularMTKView: MTKView, MTKViewDelegate {
     }
 
     override func mouseUp(with event: NSEvent) {
+        if directDrag != nil {
+            let point = convert(event.locationInWindow, from: nil)
+            if point != previousMouse { moveDirectDrag(to: point) }
+            if let session = directDrag { onFinishDirectGeometryDrag?(session.drag, session.frame) }
+            directDrag = nil; heldLeftAtom = nil; dragPreviewPositions = nil
+            setNeedsDisplay(bounds)
+            return
+        }
+        heldLeftAtom = nil
         if atomDragActive { commitAtomDrag(); return }
         guard !didDrag else { return }
         let point = convert(event.locationInWindow, from: nil)
@@ -990,12 +1108,16 @@ final class MolecularMTKView: MTKView, MTKViewDelegate {
     }
 
     override func rightMouseDown(with event: NSEvent) {
+        directDrag = nil; heldLeftAtom = nil; dragPreviewPositions = nil
         if atomDragActive { commitAtomDrag() }
         previousMouse = convert(event.locationInWindow, from: nil)
         mouseDownPoint = previousMouse
         didDrag = false
         translationRequested = draggingEnabled && event.modifierFlags.contains(.control)
-        if translationRequested { mouseDown(with: event) }
+        if translationRequested {
+            window?.makeFirstResponder(self)
+            prepareAtomDrag(at: previousMouse)
+        }
         rotationRequested = draggingEnabled && !translationRequested && event.modifierFlags.contains(.option)
         rotatingAtoms = false
         pressedAtom = atomIndex(at: previousMouse)

@@ -29,11 +29,11 @@ and unsupported properties are never filled with guesses.
 
 Hold the right mouse button to rotate horizontally, vertically or diagonally;
 middle-drag pans in the pointer direction and scrolling zooms. Left-click selects
-atoms/fragments; left-drag changes neither camera nor coordinates. The right
+atoms. The right
 rail offers X/Y/Z ±15° rotations, closer/further arrows, magnifier zoom and Reset
-camera (original orientation, centered fit). Toggle **Drag** on to enable
-Control-right-drag coordinate movement; toggle it off to prevent coordinate
-dragging. Option-right-drag rotates the chosen fragment only while Drag is on.
+camera (original orientation, centered fit). The **Drag** toggle enables coordinate
+editing. The **Atom**, **Fragment**, and **Molecule** buttons beside it choose the
+scope and enable Drag together. Use **Drag** again to return to ordinary picking.
 Middle-drag always pans, including over atoms and in Drag mode.
 Choose a representation/appearance from Display or the toolbar.
 The default Paton appearance uses the attributed xyzrender palette. Bonds are
@@ -46,14 +46,7 @@ Click atoms in order. Two atoms expose a distance; three expose an angle; four
 expose a signed dihedral. Right-click clears selection. Enable the measurement
 label to annotate it. Persistent labels can coexist, move by dragging, and appear
 in PNG/GIF exports. Visible labels lets you select/remove a label or hide all.
-Distances are in Å, angles in degrees. Choose Fragment, then left-click a
-ligand atom to select its whole connected ligand, including H. With Drag on,
-Control-right-drag moves that ligand rigidly. Selection
-stops at every metal, so chelating/bridging ligands stay together while metals
-and other ligands stay fixed. A metal click selects its whole attached motif, stopping at other metals,
-and chooses that metal as the rotation pivot. To isolate one side of a bond instead, select the fixed atom
-then its bonded moving atom and use Build → Select Bond Side; ring bonds cannot define
-such a boundary. Fragment drags preserve connectivity, including manual bond edits.
+Distances are in Å, angles in degrees.
 
 [Interaction and measurement evidence](measurements-and-smooth-drag-2026-10-19.md),
 [persistent labels](drawing-and-labels-2026-10-20.md).
@@ -65,6 +58,30 @@ Apply commits the draft. Bond-length/angle controls support the movement choices
 shown in their inspector. Atom/Fragment/Molecule manipulation supports translation
 and rotation about a chosen pivot. Edits invalidate source energies for modified
 geometries; Undo restores the prior geometry and associated provenance.
+
+### Drag atoms, fragments, or connected molecules
+
+- **Atom** moves the atom you grab with the left mouse button.
+- **Fragment** swings the grabbed atom and its smaller branches rigidly around
+  the attachment to the largest branch. The attachment bond keeps its length.
+  Grab the atom at the base of the substituent. You can also select the fixed
+  atom, then the moving atom, and use **Build → Select Bond Side** to choose the
+  attachment yourself. A group attached through multiple bonds has no single
+  swing axis.
+- **Molecule** moves the entire connected component you grab.
+
+While holding the left button on an atom, press **2 / 8** for depth. In
+Fragment mode, **4 / 6** twist around the attachment bond and **7 / 9** change
+its length. The number row and numeric keypad both work. **Twist ±** and
+**Bond ±** also work after selecting the attachment atom. The degrees and
+ångströms fields set the steps. Release to commit one Undo, or press Escape
+while holding the atom to discard the coordinate preview.
+
+In Fragment mode, click selects a whole ligand or metal motif for the
+existing numeric rotations. Ligand traversal stops at metals, including for
+chelating and bridging ligands. Control-right-drag translates that motif and
+Option-right-drag rotates it. Existing bonds are preserved, and **Add new
+bonds** controls whether newly close contacts gain bonds on release.
 
 Use New Molecule, Build → Add Atom (Cmd-Shift-A), or the fragment gallery (Cmd-B).
 Choose an element and click a heavy atom to add a bonded atom. Clicking H
@@ -334,9 +351,8 @@ are rejected; this workflow requires a bond that separates the graph.
 
 The preview is renderer-local; release commits one undoable coordinate change,
 retains connectivity/selection and clears stale energy. Camera, source file and
-unselected atoms remain unchanged. Direct Fragment selection retains its existing
-whole-ligand/metal-motif policy; use Select Bond Side to isolate an organic
-substituent rather than its entire connected organic molecule.
+unselected atoms remain unchanged. For direct left-button fragment dragging in
+0.15.6 and later, see [Drag atoms, fragments, or connected molecules](#drag-atoms-fragments-or-connected-molecules).
 Native --fragment-rotation-smoke-test uses an original substituted hexagon with
 an independent 90-degree Cartesian oracle, fixed remainder, actual mouse events,
 unchanged camera, topology preservation, Undo and free rigid-rotation checks.

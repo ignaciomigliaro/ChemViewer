@@ -789,3 +789,15 @@ Native Draw can copy the current 2D sketch, including one imported from
 SMILES, as a PNG/TIFF clipboard image. The native Mac test exercised a chiral
 import and AppKit image decoding, and the GUI exposed the action only while
 the sketch contained atoms.
+
+## Atom, fragment and molecule dragging (0.15.6)
+
+The native Drag toolbar offers individual atoms, attached fragments and
+connected molecules. Left-drag swings a fragment rigidly at its attachment.
+Held number keys adjust depth, twist and bond length. The modifier gestures
+for ligand/motif translation and rotation remain available. [Chemcraft's
+construction manual](https://chemcraftprog.com/help/constrmol.html) describes
+the scopes and mappings. The open Mac trial exposed the four toolbar controls
+visually. Its custom controls returned `AXError.notImplemented` on pointer
+activation, so exact vendor sensitivity, tie handling and ring behavior are
+unverified. The portable viewer has no coordinate dragging.

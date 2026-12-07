@@ -959,3 +959,25 @@ On 2026-11-24, the physical Mac GUI showed Copy 2D Image enabled with the
 six-atom chiral drawing and disabled before loading and after clearing.
 The native harness used a private pasteboard and verified AppKit image
 decoding and identical output after changing pan, zoom and selection.
+
+## Direct geometry dragging (0.15.6)
+
+For CV-DRAG-001, open `synthetic-internal-coordinates.cvproject`, choose
+**Fragment**, switch to Front View and turn off **Add new bonds** for the
+geometry check. Grab atom 3. The preview swings atoms 3–5 about atom 2 with
+the attachment distance fixed at 2 Å. Release and verify one Undo restores
+the frame. Holding atom 3, use 4/6 to twist about the bond, 7/9 to change its
+length, and 2/8 for depth. Test a click, a held key with no pointer movement,
+and Escape during a preview. Plain click and Control-right-drag still support
+ligand selection and free motif translation.
+
+For CV-DRAG-002, choose **Atom** and drag atom 3 alone. Choose **Molecule** and
+drag from the same atom. Atoms 1–7 move rigidly and the disconnected He
+remains fixed. Disable Drag, then repeat the gesture. Check that geometry
+stays fixed and ordinary right-drag and middle-drag operate the camera.
+
+Run `python3 scripts/check-macos-camera.py --app dist/ChemViewer.app --test
+geometry-drag --evidence /private/tmp/cv-geometry-drag` on one line. It opens
+the synthetic fixture in an isolated native window, checks preview versus
+commit, compares Cartesian coordinates to an independent oracle and routes
+held keypad and number-row events through the window.

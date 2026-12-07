@@ -1,5 +1,17 @@
 # Scientific validation
 
+## Direct fragment dragging (0.15.6)
+
+`Tests/fixtures/integrated-building/synthetic-internal-coordinates.cvproject`
+(`599b7e371afad116969dab67aac491c6a2bba38c1dc91198d8454408236ebb5d`)
+provides explicit bonds, unequal branches, a disconnected atom and Cartesian
+oracles tabulated by independent complex-plane arithmetic. The swing regression
+targets its 60-degree angle oracle and checks fixed atoms, unchanged bond lengths,
+an antiparallel swing, coincident coordinates, tied branches and ring membership.
+The native test also checks independent 90-degree torsion coordinates, a 0.25 Å
+attachment-length increment, depth motion at fixed radius, and atom versus
+connected-component translation.
+
 ## Rules
 
 - Preserve values and units exactly at parse time.

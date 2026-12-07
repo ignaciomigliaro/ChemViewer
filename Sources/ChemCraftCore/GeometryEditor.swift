@@ -6,6 +6,7 @@ public enum GeometryEditError: LocalizedError, Equatable {
     case invalidAngle(Float)
     case invalidTransform
     case ringBondCannotSplit
+    case fragmentHasMultipleAttachments
     case missingBoundaryBond
     case repeatedAtoms
     case coincidentAtoms
@@ -19,6 +20,7 @@ public enum GeometryEditError: LocalizedError, Equatable {
         case .invalidAngle(let angle): return "Angle must be finite and between 0 and 180 degrees; received \(angle)."
         case .invalidTransform: return "Use finite coordinates, a nonzero rotation axis and a finite rotation angle."
         case .ringBondCannotSplit: return "This bond belongs to a ring and does not separate a fragment. Choose another boundary bond."
+        case .fragmentHasMultipleAttachments: return "This atom has multiple bonds to the fixed group. Grab a substituent atom or use Molecule dragging."
         case .missingBoundaryBond: return "The selected atoms do not define an inferred bond."
         case .repeatedAtoms: return "Select distinct atoms."
         case .coincidentAtoms:
@@ -224,17 +226,77 @@ public enum GeometryEditor {
 
     public static func connectedAtoms(in frame: MoleculeFrame, seed: Int, excluding bond: Bond? = nil) throws -> [Int] {
         _ = try position(in: frame, atomIndex: seed)
+        var seen: Set<Int> = []
+        return component(in: adjacency(in: frame, excluding: bond), from: seed, seen: &seen).sorted()
+    }
+
+    private static func adjacency(in frame: MoleculeFrame, excluding bond: Bond? = nil) -> [[Int]] {
         var neighbors = Array(repeating: [Int](), count: frame.atoms.count)
         for edge in frame.bonds {
             if let bond, (edge.first == bond.first && edge.second == bond.second) || (edge.first == bond.second && edge.second == bond.first) { continue }
             neighbors[edge.first].append(edge.second); neighbors[edge.second].append(edge.first)
         }
-        var seen: Set<Int> = [seed], queue = [seed], cursor = 0
+        return neighbors
+    }
+
+    private static func component(in neighbors: [[Int]], from seed: Int, seen: inout Set<Int>) -> [Int] {
+        seen.insert(seed)
+        var queue = [seed], cursor = 0
         while cursor < queue.count {
             for next in neighbors[queue[cursor]] where seen.insert(next).inserted { queue.append(next) }
             cursor += 1
         }
-        return seen.sorted()
+        return queue
+    }
+
+    public struct DragFragment {
+        public let atomIndices: [Int]
+        public let attachment: Attachment?
+
+        public struct Attachment {
+            public let fixed: Int
+            public let moving: Int
+
+            public init(fixed: Int, moving: Int) { self.fixed = fixed; self.moving = moving }
+        }
+    }
+
+    /// Keep the largest branch reached from the grabbed atom fixed. A branch
+    /// reached by multiple bonds has no unique attachment about which to swing.
+    public static func dragFragment(in frame: MoleculeFrame, seed: Int) throws -> DragFragment {
+        _ = try position(in: frame, atomIndex: seed)
+        let neighbors = adjacency(in: frame)
+        let roots = Set(neighbors[seed])
+        var seen: Set<Int> = [seed]
+        var fixedBranch: [Int] = []
+        for root in roots.sorted() where !seen.contains(root) {
+            let branch = component(in: neighbors, from: root, seen: &seen)
+            if branch.count > fixedBranch.count { fixedBranch = branch }
+        }
+        guard let fixed = fixedBranch.first else { return DragFragment(atomIndices: [seed], attachment: nil) }
+        guard fixedBranch.lazy.filter({ roots.contains($0) }).dropFirst().isEmpty else {
+            throw GeometryEditError.fragmentHasMultipleAttachments
+        }
+        return DragFragment(atomIndices: seen.subtracting(fixedBranch).sorted(), attachment: .init(fixed: fixed, moving: seed))
+    }
+
+    /// Project the requested attachment direction onto the original bond sphere
+    /// and rotate the whole moving group by the shortest arc about the fixed atom.
+    public static func swinging(in frame: MoleculeFrame, atomIndices: [Int], attachment: DragFragment.Attachment, toward displacement: Vector3) throws -> MoleculeFrame {
+        let pivot = try position(in: frame, atomIndex: attachment.fixed)
+        let radial = try position(in: frame, atomIndex: attachment.moving) - pivot
+        let target = radial + displacement
+        guard radial.length > 1e-7 else { throw GeometryEditError.coincidentAtoms }
+        guard target.length > 1e-7 else { return frame }
+        let u = radial * (1 / radial.length), v = target * (1 / target.length)
+        let axis = cross(u, v), cosine = dot(u, v)
+        if axis.length > 1e-7 {
+            return try rotating(in: frame, atomIndices: atomIndices, around: pivot, axis: axis,
+                                degrees: atan2(axis.length, cosine) * 180 / .pi)
+        }
+        guard cosine < 0 else { return frame }
+        let perpendicular = cross(u, abs(u.x) < 0.8 ? Vector3(1, 0, 0) : Vector3(0, 1, 0))
+        return try rotating(in: frame, atomIndices: atomIndices, around: pivot, axis: perpendicular, degrees: 180)
     }
 
     /// Metal neighbors outside the selected motif, in stable atom-index order.

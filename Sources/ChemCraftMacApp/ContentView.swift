@@ -88,6 +88,7 @@ struct ContentView: View {
             if CommandLine.arguments.contains("--atom-editing-smoke-test") { await AtomEditingSmokeTest.run(workspace: workspace) }
             if CommandLine.arguments.contains("--fragment-placement-smoke-test") { await FragmentPlacementSmokeTest.run(workspace: workspace) }
             if CommandLine.arguments.contains("--fragment-rotation-smoke-test") { await FragmentRotationSmokeTest.run(workspace: workspace) }
+            if CommandLine.arguments.contains("--geometry-drag-smoke-test") { await GeometryDragSmokeTest.run(workspace: workspace) }
             if CommandLine.arguments.contains("--metal-cleanup-smoke-test") { await MetalCleanupSmokeTest.run(workspace: workspace) }
             if CommandLine.arguments.contains("--builder-chemistry-smoke-test") { await BuilderChemistrySmokeTest.run(workspace: workspace) }
             if CommandLine.arguments.contains("--neb-smoke-test") { await NEBSmokeTest.run(workspace: workspace) }
@@ -181,8 +182,9 @@ struct ContentView: View {
             Toggle(isOn: $workspace.isDraggingEnabled) {
                 Label("Drag", systemImage: "hand.point.up.fill")
             }.toggleStyle(.button).controlSize(.small)
-                .help("Toggle coordinate dragging · Control-right-drag moves atoms only while enabled")
+                .help("Toggle coordinate editing with left-drag")
                 .accessibilityIdentifier("coordinate-dragging-toggle")
+            DragScopeButtons()
             tool("Select connected molecule", "globe") { workspace.selectConnectedGroup() }
             Button("H") { workspace.showHydrogens.toggle() }.buttonStyle(ClassicButtonStyle()).help("Show all hydrogens, or only selected hydrogens")
             ForEach([(AtomCaption.numbers, "1"), (.elements, "C1"), (.elementNumbers, "A"), (.none, "●")], id: \.0) { caption, title in
@@ -352,6 +354,7 @@ struct ContentView: View {
                     selectedAtomIndices: $workspace.selectedAtomIndices,
                     showMeasurementOverlay: workspace.showMeasurementOverlay, measurementSelections: workspace.pinnedMeasurementSelections,
                     draggingEnabled: workspace.isDraggingEnabled, dragAxis: workspace.dragAxis,
+                    dragScope: workspace.dragScope, dragTranslationStep: workspace.translationStep, dragRotationStep: workspace.rotationStep,
                     onEmptyBuilderClick: workspace.placeBuilderItem(inEmptySpace:),
                     onBondDoubleClick: workspace.toggleBond,
                     onBuilderClick: workspace.placeBuilderItem,
@@ -361,6 +364,8 @@ struct ContentView: View {
                     onDragAtomIndices: { workspace.manipulationIndices },
                     onPreviewAtomDrag: workspace.previewAtomDrag,
                     onFinishAtomDrag: workspace.finishAtomDrag,
+                    onBeginDirectGeometryDrag: workspace.beginDirectGeometryDrag,
+                    onFinishDirectGeometryDrag: workspace.finishDirectGeometryDrag,
                     onRotationPivot: { workspace.manipulationRotationPivot },
                     onRotationBondAxis: { workspace.manipulationRotationBondAxis },
                     onPreviewAtomRotation: workspace.previewAtomRotation,
@@ -447,7 +452,7 @@ struct ContentView: View {
                 .frame(width: 140)
             }
             Spacer()
-            Text(workspace.isDraggingEnabled ? "Left-click selects • Control-right-drag \(workspace.dragScope.rawValue.lowercased()) • Option-right-drag rotates fragment • right-drag rotates camera • Shift-right-drag rolls • middle-drag pans • right-click clears" : "Left-click selects atoms/fragments • Enable Fragment + Option-right-drag rotates coordinates • right-drag rotates camera • Shift-right-drag rolls • middle-drag pans • right-click clears • scroll to zoom")
+            Text(workspace.isDraggingEnabled ? "Left-drag edits \(workspace.dragScope.rawValue.lowercased()) coordinates • Right-drag rotates camera • Middle-drag pans" : "Left-click selects • Right-drag rotates • Shift-right-drag rolls • Middle-drag pans • Right-click clears • Scroll to zoom")
                 .lineLimit(1).truncationMode(.tail).layoutPriority(-1)
                 .help("Left-click selects atoms/fragments • Enable Fragment + Option-right-drag rotates coordinates • right-drag rotates camera • Shift-right-drag rolls • middle-drag pans • right-click clears • scroll to zoom")
                 .foregroundStyle(.secondary)

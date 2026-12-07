@@ -38,6 +38,42 @@ final class ParserTests: XCTestCase {
         }
     }
 
+    func testFragmentDraggingSwingsRigidlyAboutLargestBranch() throws {
+        let (frame, oracle) = try internalCoordinateFixture()
+        let group = try GeometryEditor.dragFragment(in: frame, seed: 2)
+        XCTAssertEqual(group.atomIndices, [2, 3, 4])
+        XCTAssertEqual(group.attachment?.fixed, 1)
+        XCTAssertEqual(group.attachment?.moving, 2)
+        let attachment = group.attachment!
+        let moved = try GeometryEditor.swinging(in: frame, atomIndices: group.atomIndices, attachment: attachment,
+                                                toward: Vector3(1, Float(sqrt(3.0)) - 2, 0))
+        checkCartesianOracle(moved, oracle["angle60"]!)
+        XCTAssertEqual(moved.bonds, frame.bonds)
+        XCTAssertEqual(try GeometryEditor.swinging(in: frame, atomIndices: group.atomIndices, attachment: attachment, toward: Vector3(0, -2, 0)), frame)
+        let opposite = try GeometryEditor.swinging(in: frame, atomIndices: group.atomIndices, attachment: attachment, toward: Vector3(0, -4, 0))
+        XCTAssertEqual(opposite.atoms[2].position.y, -2, accuracy: 1e-5)
+        XCTAssertEqual((opposite.atoms[4].position - opposite.atoms[2].position).length, sqrt(2), accuracy: 1e-5)
+        var coincident = frame
+        coincident.atoms[2].position = coincident.atoms[1].position
+        XCTAssertTrue((try? GeometryEditor.swinging(in: coincident, atomIndices: group.atomIndices, attachment: attachment, toward: Vector3(1, 0, 0))) == nil)
+    }
+
+    func testFragmentDraggingHonorsRingCutsAndExplicitConnectivity() throws {
+        var (frame, _) = try internalCoordinateFixture()
+        let isolated = try GeometryEditor.dragFragment(in: frame, seed: 7)
+        XCTAssertEqual(isolated.atomIndices, [7])
+        XCTAssertTrue(isolated.attachment == nil)
+        var tieFrame = frame
+        tieFrame.explicitBonds!.removeAll { $0.first == 3 && $0.second == 4 }
+        XCTAssertEqual(try GeometryEditor.dragFragment(in: tieFrame, seed: 1).attachment?.fixed, 0)
+        frame.explicitBonds!.append(Bond(id: 6, first: 2, second: 4))
+        XCTAssertEqual(try GeometryEditor.dragFragment(in: frame, seed: 2).atomIndices, [2, 3, 4])
+        XCTAssertTrue((try? GeometryEditor.dragFragment(in: frame, seed: 3)) == nil)
+        frame.explicitBonds!.removeAll { $0.first == 1 && $0.second == 2 }
+        XCTAssertTrue((try? GeometryEditor.dragFragment(in: frame, seed: 2)) == nil)
+        XCTAssertEqual(try GeometryEditor.connectedAtoms(in: frame, seed: 2), [2, 3, 4])
+    }
+
     func testNumericDistanceMovesWholeBranchedFragments() throws {
         let (frame, oracle) = try internalCoordinateFixture()
         let moved = try GeometryEditor.settingDistance(in: frame, first: 1, second: 2, to: 3, movement: .secondFragment)
