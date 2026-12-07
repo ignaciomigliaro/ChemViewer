@@ -3,21 +3,25 @@
 import argparse
 from pathlib import Path
 import plistlib
+import shutil
 import subprocess
 import tempfile
 import os
 import signal
 import uuid
+import time
 
 parser = argparse.ArgumentParser()
 parser.add_argument('--app', type=Path, required=True)
-parser.add_argument('--test', choices=['internal-coordinate', 'camera', 'ligand-selection', 'smooth', 'animation', 'fragment-placement', 'manipulation', 'fragment-rotation', 'document-workspace', 'vibration', 'smoke'], default='camera')
+parser.add_argument('--test', choices=['mechanism', 'viewport-activation', 'hydrogen-visibility', 'paste-coordinates', 'internal-coordinate', 'camera', 'ligand-selection', 'smooth', 'animation', 'drawing-labels', 'fragment-placement', 'manipulation', 'fragment-rotation', 'geometry-drag', 'document-workspace', 'vibration', 'smoke'], default='camera')
 parser.add_argument('--capture-window', action='store_true')
 parser.add_argument('--evidence', type=Path, required=True)
 args = parser.parse_args()
 args.evidence.mkdir(parents=True, exist_ok=True)
 with tempfile.TemporaryDirectory(prefix='chemviewer camera isolated ') as folder:
     app = Path(folder) / 'ChemViewer-camera.app'
+    fixture = Path(folder) / 'synthetic-internal-coordinates.cvproject'
+    shutil.copyfile(Path(__file__).resolve().parents[1] / 'Tests/fixtures/integrated-building' / fixture.name, fixture)
     subprocess.run(['ditto', str(args.app.resolve()), str(app)], check=True)
     info = app / 'Contents/Info.plist'
     metadata = plistlib.loads(info.read_bytes())
@@ -34,9 +38,16 @@ with tempfile.TemporaryDirectory(prefix='chemviewer camera isolated ') as folder
         '--camera-evidence', str((args.evidence / 'camera.png').resolve()),
         '--animation-evidence', str((args.evidence / 'animation').resolve()),
         '--render-evidence', str(args.evidence.resolve()),
-        '--internal-coordinate-fixture', str(Path('Tests/fixtures/integrated-building/synthetic-internal-coordinates.cvproject').resolve()), *(['--capture-window'] if args.capture_window else []),
+        '--internal-coordinate-fixture', str(fixture), *(['--capture-window'] if args.capture_window else []),
         '-ApplePersistenceIgnoreState', 'YES'])
     try:
+        # A fresh singleton Window may await a reopen event after restoration.
+        # Target only this owned, UUID-identified bundle, never the installed app.
+        for _ in range(100):
+            if error_log.stat().st_size or process.poll() is not None:
+                break
+            time.sleep(0.1)
+        subprocess.run(['open', '-a', str(app)], check=True)
         code = process.wait(timeout=240)
     finally:
         if process.poll() is None:

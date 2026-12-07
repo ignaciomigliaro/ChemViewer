@@ -153,10 +153,12 @@ final class WorkspaceStore: ObservableObject {
     @Published var rotationStep: Float = 10
     @Published var translationStep: Float = 0.1
     private var fragmentBoundary: (Int, Int)?
+    private var attachmentAdjustmentSeed: Int?
     private var gestureBase: MoleculeFrame?
     private var gestureIndices: [Int] = []
     private var gestureFrame = 0
     @Published var isAnimationExportPresented = false
+    @Published var isImageExportPresented = false
     @Published var isEnergyLandscapePresented = false
     @Published var sourceFocusLine: Int?
     @Published var xyzEnergyUnit: EnergyUnit? = nil { didSet { applyXYZEnergyUnit() } }
@@ -211,6 +213,7 @@ final class WorkspaceStore: ObservableObject {
     @Published var isExporterPresented = false
     @Published var isSpectrumPresented = false
     @Published var isCoordinateEditorPresented = false
+    @Published var isPasteCoordinatesPresented = false
     @Published var isLoading = false
     @Published var errorMessage: String?
     @Published var showDisplacementVectors = false
@@ -228,6 +231,7 @@ final class WorkspaceStore: ObservableObject {
         viewportURL = url
         finishAtomDrag()
         fragmentBoundary = nil
+        attachmentAdjustmentSeed = nil
         stopTrajectoryPlayback()
         loadGeneration += 1
         let generation = loadGeneration
@@ -281,6 +285,14 @@ final class WorkspaceStore: ObservableObject {
             } catch {
                 if generation == loadGeneration { errorMessage = error.localizedDescription }
             }
+        }
+    }
+
+    func presentImageExport() {
+        if activeTab == "Image" || activeTab == "Image/Abs" { isImageExportPresented = true }
+        else {
+            activeTab = "Image"
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { self.isImageExportPresented = true }
         }
     }
 
@@ -388,6 +400,7 @@ final class WorkspaceStore: ObservableObject {
     func selectFrame(_ index: Int) {
         finishAtomDrag()
         fragmentBoundary = nil
+        attachmentAdjustmentSeed = nil
         guard let document, document.frames.indices.contains(index) else { return }
         stopTrajectoryPlayback()
         storedBondAxis = nil
@@ -488,12 +501,49 @@ enum DragScope: String, CaseIterable { case atom = "Atom", fragment = "Fragment"
 enum DragAxis: String, CaseIterable { case screen = "Screen plane", x = "X", y = "Y", z = "Z" }
 enum RotationPivot: String, CaseIterable { case center = "Group center", anchor = "Attachment / first atom", metal = "Coordinating metal", origin = "World origin" }
 
+struct GeometryDrag {
+    let frame: MoleculeFrame
+    let indices: [Int]
+    let attachment: GeometryEditor.DragFragment.Attachment?
+
+    func moving(in frame: MoleculeFrame, by delta: Vector3) throws -> MoleculeFrame {
+        if let attachment {
+            return try GeometryEditor.swinging(in: frame, atomIndices: indices, attachment: attachment, toward: delta)
+        }
+        return try GeometryEditor.translating(in: frame, atomIndices: indices, by: delta)
+    }
+
+    func adjusting(in frame: MoleculeFrame, by adjustment: GeometryDragAdjustment) throws -> MoleculeFrame {
+        switch adjustment {
+        case .depth(let delta): return try moving(in: frame, by: delta)
+        case .rotate(let axis, let degrees):
+            let center = indices.reduce(Vector3.zero) { $0 + frame.atoms[$1].position } * (1 / Float(indices.count))
+            return try GeometryEditor.rotating(in: frame, atomIndices: indices, around: center, axis: axis, degrees: degrees)
+        case .twist(let degrees):
+            guard let attachment else { return frame }
+            let pivot = frame.atoms[attachment.fixed].position
+            let radial = frame.atoms[attachment.moving].position - pivot
+            return try GeometryEditor.rotating(in: frame, atomIndices: indices, around: pivot, axis: radial, degrees: degrees)
+        case .bondLength(let change):
+            guard let attachment, change.isFinite else { return frame }
+            let radial = frame.atoms[attachment.moving].position - frame.atoms[attachment.fixed].position
+            guard radial.length > 1e-7, radial.length + change > 1e-4 else { return frame }
+            return try GeometryEditor.translating(in: frame, atomIndices: indices, by: radial * (change / radial.length))
+        }
+    }
+}
+
+enum GeometryDragAdjustment {
+    case depth(Vector3), rotate(Vector3, Float), twist(Float), bondLength(Float)
+}
+
 extension WorkspaceStore {
-    func clearSelection() { finishAtomDrag(); selectedAtomIndices = []; fragmentBoundary = nil; pendingAttachment = nil; pendingElement = nil; buildingHint = "" }
+    func clearSelection() { finishAtomDrag(); selectedAtomIndices = []; fragmentBoundary = nil; attachmentAdjustmentSeed = nil; pendingAttachment = nil; pendingElement = nil; buildingHint = "" }
 
     func chooseDragScope(_ scope: DragScope) {
         finishAtomDrag()
         let previous = selectedAtomIndices
+        attachmentAdjustmentSeed = previous.last
         isDraggingEnabled = true
         dragScope = scope
         fragmentBoundary = nil
@@ -506,13 +556,17 @@ extension WorkspaceStore {
                 if let seed = previous.last {
                     selectedAtomIndices = try GeometryEditor.fragmentAtoms(in: frame, seed: seed)
                     updateFragmentRotationCenter(seed: seed, frame: frame)
-                    buildingHint = "Fragment: click a ligand or metal motif. Control-right-drag moves; Option-right-drag rotates coordinates."
                 } else {
                     selectedAtomIndices = []
-                    buildingHint = "Fragment: click a ligand or metal center to select its motif."
                 }
             }
         } catch { selectedAtomIndices = []; errorMessage = error.localizedDescription }
+    }
+
+    func chooseDirectDragScope(_ scope: DragScope) {
+        let hasSelection = !selectedAtomIndices.isEmpty
+        chooseDragScope(scope)
+        if !hasSelection { selectedAtomIndices = [] }
     }
 
     private func updateFragmentRotationCenter(seed: Int, frame: MoleculeFrame) {
@@ -530,13 +584,15 @@ extension WorkspaceStore {
         do {
             let group = try GeometryEditor.fragment(in: frame, fixed: fixed, moving: moving)
             isDraggingEnabled = true; dragScope = .fragment
+            attachmentAdjustmentSeed = moving
             fragmentBoundary = (fixed, moving); selectedAtomIndices = group
-            buildingHint = "Bond side: Control-right-drag to move; Option-right-drag to rotate about the attachment bond. Fixed side stays in place."
+            buildingHint = "Bond side selected. Left-drag to swing it or Option-right-drag to twist it about the attachment bond."
         } catch { errorMessage = error.localizedDescription }
     }
 
     @discardableResult func selectManipulationSeed(_ seed: Int) -> Bool {
         guard let frame = currentFrame, frame.atoms.indices.contains(seed) else { return false }
+        attachmentAdjustmentSeed = seed
         do {
             switch dragScope {
             case .atom: selectedAtomIndices = [seed]
@@ -545,7 +601,6 @@ extension WorkspaceStore {
                 guard let boundary = fragmentBoundary else {
                     selectedAtomIndices = try GeometryEditor.fragmentAtoms(in: frame, seed: seed)
                     updateFragmentRotationCenter(seed: seed, frame: frame)
-                    buildingHint = "Fragment: click a ligand or metal motif. Control-right-drag moves; Option-right-drag rotates coordinates."
                     return true
                 }
                 guard selectedAtomIndices.contains(seed) else { return false }
@@ -570,6 +625,54 @@ extension WorkspaceStore {
         selectedModeIndex = nil; isVibrating = false; stopTrajectoryPlayback()
         gestureBase = frame; gestureFrame = frameIndex; gestureIndices = manipulationIndices
         return !gestureIndices.isEmpty
+    }
+
+    func directGeometryDrag(_ seed: Int) throws -> GeometryDrag? {
+        guard isDraggingEnabled, let frame = currentFrame, frame.atoms.indices.contains(seed) else { return nil }
+        switch dragScope {
+        case .atom:
+            return GeometryDrag(frame: frame, indices: [seed], attachment: nil)
+        case .molecule:
+            return GeometryDrag(frame: frame, indices: try GeometryEditor.connectedAtoms(in: frame, seed: seed), attachment: nil)
+        case .fragment:
+            if let (fixed, moving) = fragmentBoundary {
+                let group = try GeometryEditor.fragment(in: frame, fixed: fixed, moving: moving)
+                guard group.contains(seed) else { return nil }
+                return GeometryDrag(frame: frame, indices: group, attachment: .init(fixed: fixed, moving: moving))
+            }
+            let group = try GeometryEditor.dragFragment(in: frame, seed: seed)
+            return GeometryDrag(frame: frame, indices: group.atomIndices, attachment: group.attachment)
+        }
+    }
+
+    func beginDirectGeometryDrag(_ seed: Int) -> GeometryDrag? {
+        do {
+            guard let drag = try directGeometryDrag(seed) else { return nil }
+            stopTrajectoryPlayback()
+            attachmentAdjustmentSeed = seed
+            selectedAtomIndices = drag.indices
+            return drag
+        } catch {
+            buildingHint = error.localizedDescription
+            return nil
+        }
+    }
+
+    func adjustSelectedAttachment(_ adjustment: GeometryDragAdjustment) {
+        guard let seed = attachmentAdjustmentSeed, selectedAtomIndices.contains(seed), rotationStep.isFinite, rotationStep > 0,
+              translationStep.isFinite, translationStep > 0 else { return }
+        do {
+            guard let drag = try directGeometryDrag(seed), drag.attachment != nil else { return }
+            finishDirectGeometryDrag(drag, try drag.adjusting(in: drag.frame, by: adjustment))
+        } catch { buildingHint = error.localizedDescription }
+    }
+
+    func finishDirectGeometryDrag(_ drag: GeometryDrag, _ result: MoleculeFrame) {
+        guard isDraggingEnabled, currentFrame == drag.frame, result.atoms != drag.frame.atoms else { return }
+        selectedModeIndex = nil; isVibrating = false
+        gestureBase = drag.frame; gestureFrame = frameIndex; gestureIndices = drag.indices
+        applyDraggedCoordinates(result)
+        finishAtomDrag()
     }
 
     var manipulationRotationPivot: Vector3 {
@@ -600,13 +703,19 @@ extension WorkspaceStore {
     }
 
     func previewAtomDrag(_ displacement: Vector3) {
+        guard let base = gestureBase,
+              let moved = try? GeometryEditor.translating(in: base, atomIndices: gestureIndices, by: displacement) else { return }
+        applyDraggedCoordinates(moved)
+    }
+
+    private func applyDraggedCoordinates(_ moved: MoleculeFrame) {
         guard let base = gestureBase, gestureFrame == frameIndex, var document,
-              let moved = try? GeometryEditor.translating(in: base, atomIndices: gestureIndices, by: displacement),
               moved.atoms.allSatisfy({ [$0.position.x, $0.position.y, $0.position.z].allSatisfy(\.isFinite) }) else { return }
+        guard moved.atoms != base.atoms else { return }
         var result = moved
         result.explicitBonds = base.bonds
         if addBondsAfterDragging, let connected = try? GeometryEditor.generatingBonds(in: result, newContactsSince: base, movingAtomIndices: gestureIndices) { result = connected }
-        if result.atoms != base.atoms { result.energyHartree = nil; result.comment = "Edited geometry; energy not recalculated" }
+        result.energyHartree = nil; result.comment = "Edited geometry; energy not recalculated"
         document.frames[frameIndex] = result
         self.document = document; geometryRevision += 1
     }
@@ -672,8 +781,18 @@ extension WorkspaceStore {
         pinnedMeasurements = [:]; showMeasurementOverlay = false
         sourceText = ""; frameIndex = 0; selectedModeIndex = nil; selectedAtomIndices = []
         groupsByFrame = [:]; geometryUndoStacks = [:]; geometryRedoStacks = [:]; editedFrames = []
-        calculationFacts = []; modesByFrame = [:]; storedBondAxis = nil; charge = 0; multiplicity = 1
+        calculationFacts = []; modesByFrame = [:]; storedBondAxis = nil; fragmentBoundary = nil; charge = 0; multiplicity = 1
+        attachmentAdjustmentSeed = nil
         activeTab = "Image"; isBuilderVisible = false; geometryRevision += 1
+    }
+    func importPastedCoordinates(_ parsed: ParsedDocument, source: String) {
+        if let documents { documents.openPastedCoordinates(parsed, source: source); return }
+        loadPastedCoordinates(parsed, source: source)
+    }
+    func loadPastedCoordinates(_ parsed: ParsedDocument, source: String) {
+        newMolecule()
+        document = parsed; sourceText = source; isVibrating = false
+        frameIndex = 0; activeTab = "Image"
     }
     func buildingProject() throws -> BuildingProject {
         var project = try BuildingProject(atoms: currentFrame?.atoms ?? [], groups: currentGroups, selection: selectedAtomIndices, charge: charge, multiplicity: multiplicity)

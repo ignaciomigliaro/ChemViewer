@@ -24,7 +24,10 @@ enum FragmentPlacementSmokeTest {
         }
         let runtime = ChemistryRuntime.shared
         do {
-            let evidence = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads/chemviewer-gallery-evidence")
+            let arguments = CommandLine.arguments
+            let evidence = arguments.firstIndex(of: "--render-evidence")
+                .flatMap { arguments.indices.contains($0 + 1) ? URL(fileURLWithPath: arguments[$0 + 1], isDirectory: true) : nil }
+                ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads/chemviewer-gallery-evidence")
             try FileManager.default.createDirectory(at: evidence, withIntermediateDirectories: true)
             workspace.newMolecule(); workspace.presentFragmentLibrary()
             try await Task.sleep(nanoseconds: 800_000_000)
